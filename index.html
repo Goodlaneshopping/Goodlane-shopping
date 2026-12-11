@@ -362,15 +362,24 @@
     ];
 
     // =========================================================================
-    // 3. STORE CONFIGURATION & DIRECT PRODUCTS CATALOG
+    // 3. STORE CONFIGURATION & AUTOMATIC GITHUB FOLDER SYNC (1,000+ IMAGES)
     // =========================================================================
     // Replace with your WhatsApp number including country code (e.g. '919876543210')
     const STORE_WHATSAPP_NUMBER = '919876543210';
 
-    // ADD ALL YOUR PRODUCTS DIRECTLY HERE:
-    // Put your product image files in the same GitHub folder as index.html
-    // (or paste any direct https:// image URL).
-    const PRODUCTS = [
+    // GITHUB REPOSITORY SETTINGS:
+    // Leave these blank ('') if hosting on GitHub Pages — GOODLANE will
+    // auto-detect your GitHub username & repo automatically!
+    // (Or fill them in to test your live GitHub images anywhere.)
+    const GITHUB_OWNER = '';   // e.g. 'your-github-username'
+    const GITHUB_REPO = '';    // e.g. 'goodlane'
+    const GITHUB_BRANCH = 'main';
+
+    // Number of products shown per batch for smooth 1,000+ image performance
+    const PAGE_SIZE = 24;
+
+    // Fallback sample (shown only if GitHub repo isn't connected yet)
+    const FALLBACK_PRODUCTS = [
       {
         id: 'gl-hd-0002',
         category: 'Home Decor',
@@ -383,12 +392,78 @@
       }
     ];
 
+    // Live runtime catalog populated automatically from your 6 GitHub folders
+    let PRODUCTS = [...FALLBACK_PRODUCTS];
+
+    // Helper: strips outer parentheses if filename uses "(Name)"
+    function unwrapSegment(str) {
+      const s = String(str || '').trim();
+      const match = s.match(/^\(([^()]+)\)$/);
+      return match ? match[1].trim() : s;
+    }
+
+    // Parses filenames formatted as: Name - Code - Price - Details.png
+    function parseProductFilename(filename) {
+      const base = String(filename || '').replace(/\.[^/.]+$/, '').trim();
+      const parts = base.split(/\s+-\s+/).map(unwrapSegment).filter(Boolean);
+
+      if (parts.length >= 4) {
+        return {
+          name: parts[0],
+          code: parts[1].toUpperCase(),
+          price: Number(parts[2].replace(/[^0-9.]/g, '')) || 0,
+          details: parts.slice(3).join(' - ')
+        };
+      }
+      if (parts.length === 3) {
+        return {
+          name: parts[0],
+          code: parts[1].toUpperCase(),
+          price: Number(parts[2].replace(/[^0-9.]/g, '')) || 0,
+          details: ''
+        };
+      }
+      if (parts.length === 2) {
+        return { name: parts[0], code: parts[1].toUpperCase(), price: 0, details: '' };
+      }
+      return { name: base, code: '', price: 0, details: '' };
+    }
+
+    // Detects GitHub owner/repo automatically when hosted on GitHub Pages
+    function getGitHubRepoInfo() {
+      let owner = GITHUB_OWNER.trim();
+      let repo = GITHUB_REPO.trim();
+      const branch = GITHUB_BRANCH.trim() || 'main';
+
+      if ((!owner || !repo) && window.location.hostname.endsWith('.github.io')) {
+        owner = owner || window.location.hostname.replace('.github.io', '');
+        const pathPart = window.location.pathname.split('/').filter(Boolean)[0];
+        repo = repo || pathPart || `${owner}.github.io`;
+      }
+
+      return owner && repo ? { owner, repo, branch } : null;
+    }
+
+    // Matches a GitHub file path (e.g. "Home Decor/pic.png") to one of the 6 categories
+    function matchCategoryFromPath(filePath) {
+      const segments = String(filePath || '').split('/');
+      if (segments.length < 2) return null;
+      const folderLower = segments[segments.length - 2].trim().toLowerCase();
+      const found = CATEGORIES.find(c => c.id.toLowerCase() === folderLower);
+      return found ? found.id : null;
+    }
+
     // =========================================================================
     // 4. APPLICATION STATE & HELPERS
     // =========================================================================
     const state = {
       view: 'categories',        // 'categories' | 'store'
       activeCategory: 'Home Decor',
+      searchQuery: '',
+      visibleCount: PAGE_SIZE,
+      isSyncingGitHub: false,
+      githubSyncError: '',
+      githubConnected: false,
       detailsProductId: null,
       buyProductId: null,
       introDone: false
@@ -411,6 +486,19 @@
       return PRODUCTS.find(p => p.id === id) || null;
     }
 
+    function getFilteredCategoryProducts() {
+      const q = state.searchQuery.trim().toLowerCase();
+      return PRODUCTS.filter(p => {
+        if (p.category !== state.activeCategory) return false;
+        if (!q) return true;
+        return (
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.code || '').toLowerCase().includes(q) ||
+          (p.details || '').toLowerCase().includes(q)
+        );
+      });
+    }
+
     function showToast(message) {
       const root = document.getElementById('toast-root');
       if (!root) return;
@@ -428,15 +516,89 @@
     }
 
     // =========================================================================
-    // 5. INTERACTIVE ACTIONS
+    // 5. INTERACTIVE ACTIONS & GITHUB AUTO-SYNC
     // =========================================================================
     const GL = {
+      // Loads all 6 category folders in 1 single GitHub API call (supports 1,000+ images)
+      async syncFromGitHub(forceRefresh = false) {
+        const repoInfo = getGitHubRepoInfo();
+        if (!repoInfo) return;
+
+        const cacheKey = `gl_gh_catalog_${repoInfo.owner}_${repoInfo.repo}_${repoInfo.branch}`;
+        if (!forceRefresh) {
+          try {
+            const cached = sessionStorage.getItem(cacheKey);
+            if (cached) {
+              const parsedCache = JSON.parse(cached);
+              if (Date.now() - parsedCache.ts < 5 * 60 * 1000 && Array.isArray(parsedCache.items)) {
+                PRODUCTS = parsedCache.items;
+                state.githubConnected = true;
+                render();
+                return;
+              }
+            }
+          } catch (_) {}
+        }
+
+        state.isSyncingGitHub = true;
+        state.githubSyncError = '';
+        render();
+
+        try {
+          const apiUrl = `https://api.github.com/repos/${encodeURIComponent(repoInfo.owner)}/${encodeURIComponent(repoInfo.repo)}/git/trees/${encodeURIComponent(repoInfo.branch)}?recursive=1`;
+          const res = await fetch(apiUrl, { headers: { Accept: 'application/vnd.github+json' } });
+          if (!res.ok) {
+            throw new Error(`GitHub returned ${res.status}. Make sure the repository is Public and branch is "${repoInfo.branch}".`);
+          }
+          const data = await res.json();
+          const tree = Array.isArray(data.tree) ? data.tree : [];
+
+          const imageRegex = /\.(png|jpe?g|webp|gif|avif)$/i;
+          const synced = [];
+
+          tree.forEach((item, index) => {
+            if (item.type !== 'blob' || !imageRegex.test(item.path)) return;
+            const category = matchCategoryFromPath(item.path);
+            if (!category) return;
+
+            const filename = item.path.split('/').pop();
+            const parsed = parseProductFilename(filename);
+            const encodedPath = item.path.split('/').map(encodeURIComponent).join('/');
+            const rawImageUrl = `https://raw.githubusercontent.com/${repoInfo.owner}/${repoInfo.repo}/${repoInfo.branch}/${encodedPath}`;
+
+            synced.push({
+              id: `gh-${item.sha ? item.sha.slice(0, 10) : index}`,
+              category,
+              name: parsed.name || 'GOODLANE Product',
+              code: parsed.code || '',
+              price: parsed.price || 0,
+              details: parsed.details || 'Curated GOODLANE product. Tap Buy Now to confirm availability and place your order on WhatsApp.',
+              image: rawImageUrl,
+              fallbackImage: `https://placehold.co/600x600/F8F5E9/073B19?text=${encodeURIComponent(parsed.code || 'GOODLANE')}`
+            });
+          });
+
+          PRODUCTS = synced;
+          state.githubConnected = true;
+          try {
+            sessionStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items: synced }));
+          } catch (_) {}
+        } catch (err) {
+          state.githubSyncError = err.message || 'Could not load images from GitHub.';
+        } finally {
+          state.isSyncingGitHub = false;
+          render();
+        }
+      },
+
       openCategory(categoryId) {
         const app = document.getElementById('app');
         if (app) app.classList.add('opacity-0');
         setTimeout(() => {
           state.activeCategory = categoryId;
           state.view = 'store';
+          state.searchQuery = '';
+          state.visibleCount = PAGE_SIZE;
           state.detailsProductId = null;
           state.buyProductId = null;
           render();
@@ -447,10 +609,28 @@
 
       switchCategory(categoryId) {
         state.activeCategory = categoryId;
+        state.searchQuery = '';
+        state.visibleCount = PAGE_SIZE;
         state.detailsProductId = null;
         state.buyProductId = null;
         render();
         window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+
+      setSearch(value) {
+        state.searchQuery = value;
+        state.visibleCount = PAGE_SIZE;
+        render();
+        const input = document.getElementById('gl-search-input');
+        if (input) {
+          input.focus();
+          input.setSelectionRange(value.length, value.length);
+        }
+      },
+
+      loadMore() {
+        state.visibleCount += PAGE_SIZE;
+        render();
       },
 
       backToCategories() {
@@ -496,7 +676,6 @@
           if (/^https?:\/\//i.test(product.image)) {
             lines.push(product.image);
           } else if (window.location.protocol.startsWith('http')) {
-            // Automatically resolves the full live GitHub Pages image URL
             lines.push(new URL(encodeURI(product.image), window.location.href).href);
           }
         }
@@ -608,7 +787,10 @@
     }
 
     function renderStorePage() {
-      const items = PRODUCTS.filter(p => p.category === state.activeCategory);
+      const allFiltered = getFilteredCategoryProducts();
+      const items = allFiltered.slice(0, state.visibleCount);
+      const hasMore = allFiltered.length > items.length;
+      const remaining = allFiltered.length - items.length;
 
       return `
         <div class="min-h-screen flex flex-col justify-between bg-white anim-view">
@@ -627,7 +809,22 @@
                 ${getGoodlaneLogoSVG({ className: 'h-8 sm:h-10', showTagline: false })}
               </div>
 
-              <div class="w-24 sm:w-28"></div>
+              <div class="w-24 sm:w-28 flex justify-end">
+                ${state.isSyncingGitHub ? `
+                  <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#073B19]/70">
+                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5 animate-spin"></i> Syncing
+                  </span>
+                ` : getGitHubRepoInfo() ? `
+                  <button
+                    onclick="GL.syncFromGitHub(true)"
+                    title="Refresh products from GitHub"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-[#073B19]/15 px-3 py-1.5 text-[11px] font-semibold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
+                  >
+                    <i data-lucide="refresh-cw" class="h-3 w-3"></i>
+                    <span class="hidden sm:inline">Refresh</span>
+                  </button>
+                ` : ''}
+              </div>
             </div>
 
             <!-- Horizontal 6-Category Switcher Pills -->
@@ -654,37 +851,65 @@
 
           <!-- Category Products Canvas -->
           <main class="max-w-7xl w-full mx-auto px-4 sm:px-8 py-10 flex-1">
-            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-6 border-b border-[#073B19]/10 mb-8">
+            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#073B19]/10 mb-8">
               <div>
                 <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-[#073B19]/65">GOODLANE Collection</p>
                 <h1 class="font-serif-display text-3xl sm:text-4xl font-semibold text-[#073B19] mt-1">
                   ${escapeHTML(state.activeCategory)}
                 </h1>
               </div>
-              <p class="text-xs font-semibold text-[#202020]/60">
-                ${items.length} ${items.length === 1 ? 'Product' : 'Products'}
-              </p>
+
+              <!-- Search Bar + Count (Great for 1,000+ products) -->
+              <div class="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+                <div class="relative w-full sm:w-64">
+                  <i data-lucide="search" class="h-4 w-4 text-[#073B19]/50 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                  <input
+                    id="gl-search-input"
+                    type="text"
+                    value="${escapeHTML(state.searchQuery)}"
+                    oninput="GL.setSearch(this.value)"
+                    placeholder="Search name or code..."
+                    class="w-full rounded-full border border-[#073B19]/20 bg-[#F8F5E9]/50 pl-10 pr-4 py-2 text-xs text-[#202020] outline-none focus:border-[#073B19] focus:bg-white transition-colors"
+                  />
+                </div>
+                <p class="text-xs font-semibold text-[#202020]/60 shrink-0 text-right">
+                  ${allFiltered.length} ${allFiltered.length === 1 ? 'Product' : 'Products'}
+                </p>
+              </div>
             </div>
+
+            ${state.githubSyncError ? `
+              <div class="mb-6 rounded-2xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900 flex items-center justify-between gap-3">
+                <span>${escapeHTML(state.githubSyncError)}</span>
+                <button onclick="GL.syncFromGitHub(true)" class="shrink-0 rounded-full bg-[#073B19] px-4 py-1.5 text-white font-bold">Retry</button>
+              </div>
+            ` : ''}
 
             ${items.length === 0 ? `
               <div class="rounded-3xl bg-[#F8F5E9]/60 border border-[#073B19]/10 py-20 px-6 text-center">
                 <div class="h-14 w-14 rounded-2xl bg-[#DCE8D9] text-[#073B19] flex items-center justify-center mx-auto mb-4">
                   <i data-lucide="shopping-bag" class="h-6 w-6"></i>
                 </div>
-                <h2 class="font-serif-display text-2xl font-semibold text-[#073B19]">Coming Soon</h2>
+                <h2 class="font-serif-display text-2xl font-semibold text-[#073B19]">
+                  ${state.searchQuery ? 'No Matching Products' : state.isSyncingGitHub ? 'Loading Products...' : 'Coming Soon'}
+                </h2>
                 <p class="mt-2 text-sm text-[#202020]/65 max-w-md mx-auto">
-                  We are curating fresh finds for ${escapeHTML(state.activeCategory)}. Check back soon or explore another department.
+                  ${state.searchQuery
+                    ? `No products matched "${escapeHTML(state.searchQuery)}" in ${escapeHTML(state.activeCategory)}.`
+                    : `Upload images into the "${escapeHTML(state.activeCategory)}" folder in your GitHub repository and they will appear here automatically.`}
                 </p>
                 <button
-                  onclick="GL.backToCategories()"
+                  onclick="${state.searchQuery ? "GL.setSearch('')" : 'GL.backToCategories()'}"
                   class="mt-6 inline-flex items-center gap-2 rounded-full bg-[#073B19] px-6 py-2.5 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223] transition-colors"
                 >
-                  <i data-lucide="arrow-left" class="h-3.5 w-3.5"></i> Explore Other Categories
+                  <i data-lucide="${state.searchQuery ? 'x' : 'arrow-left'}" class="h-3.5 w-3.5"></i>
+                  ${state.searchQuery ? 'Clear Search' : 'Explore Other Categories'}
                 </button>
               </div>
             ` : `
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 ${items.map(prod => {
+                  const imgSrc = /^https?:\/\//i.test(prod.image) ? prod.image : encodeURI(prod.image);
                   const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
                   return `
                     <article class="group bg-white rounded-3xl border border-[#073B19]/10 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 hover:-translate-y-1 flex flex-col">
@@ -694,7 +919,7 @@
                         class="relative aspect-[4/4] w-full overflow-hidden bg-[#F8F5E9] cursor-pointer"
                       >
                         <img
-                          src="${escapeHTML(encodeURI(prod.image))}"
+                          src="${escapeHTML(imgSrc)}"
                           alt="${escapeHTML(prod.name)}"
                           loading="lazy"
                           onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
@@ -740,6 +965,18 @@
                   `;
                 }).join('')}
               </div>
+
+              ${hasMore ? `
+                <div class="mt-10 text-center">
+                  <button
+                    onclick="GL.loadMore()"
+                    class="inline-flex items-center gap-2 rounded-full bg-[#073B19] px-8 py-3 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223] shadow-md transition-all"
+                  >
+                    <span>Load More Products (${remaining} remaining)</span>
+                    <i data-lucide="chevron-down" class="h-4 w-4"></i>
+                  </button>
+                </div>
+              ` : ''}
             `}
           </main>
 
@@ -764,6 +1001,7 @@
       if (state.detailsProductId) {
         const prod = getProductById(state.detailsProductId);
         if (prod) {
+          const imgSrc = /^https?:\/\//i.test(prod.image) ? prod.image : encodeURI(prod.image);
           const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
           root.innerHTML = `
             <div
@@ -781,7 +1019,7 @@
 
                 <div class="h-64 sm:h-72 w-full bg-[#F8F5E9] overflow-hidden">
                   <img
-                    src="${escapeHTML(encodeURI(prod.image))}"
+                    src="${escapeHTML(imgSrc)}"
                     alt="${escapeHTML(prod.name)}"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-full w-full object-cover"
@@ -841,6 +1079,7 @@
       if (state.buyProductId) {
         const prod = getProductById(state.buyProductId);
         if (prod) {
+          const imgSrc = /^https?:\/\//i.test(prod.image) ? prod.image : encodeURI(prod.image);
           const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
           root.innerHTML = `
             <div
@@ -861,7 +1100,7 @@
 
                 <div class="mt-5 flex items-center gap-3.5 rounded-2xl bg-[#F8F5E9] p-3 text-left border border-[#073B19]/10">
                   <img
-                    src="${escapeHTML(encodeURI(prod.image))}"
+                    src="${escapeHTML(imgSrc)}"
                     alt="${escapeHTML(prod.name)}"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-14 w-14 rounded-xl object-cover shrink-0"
@@ -945,6 +1184,7 @@
     window.onload = function () {
       render();
       playBrandIntro();
+      GL.syncFromGitHub();
     };
   </script>
 </body>
