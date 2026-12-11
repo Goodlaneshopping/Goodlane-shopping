@@ -779,10 +779,11 @@
         const itemLabel = product.code || product.name;
         const total = Number(product.price || 0) * qty;
         const lines = [
+          'Iam placing the order for this product. Is it Available',
+          '',
           `1. ${itemLabel} - ${qty} qnt`,
           '',
-          `Total: ${formatINR(total)}`,
-          'iam placing the order for this product. Is it Available'
+          `Total: ${formatINR(total)}`
         ];
 
         const waUrl = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
@@ -796,13 +797,22 @@
         const basketItems = getBasketItems();
         if (basketItems.length === 0) return;
 
-        const lines = basketItems.map((item, idx) => {
+        const headerLine = basketItems.length === 1
+          ? 'Iam placing the order for this product. Is it Available'
+          : 'Iam placing the order for these products. Are they Available';
+
+        const itemLines = basketItems.map((item, idx) => {
           const itemLabel = item.product.code || item.product.name;
           return `${idx + 1}. ${itemLabel} - ${item.qty} qnt`;
         });
-        lines.push('');
-        lines.push(`Total: ${formatINR(getBasketTotal())}`);
-        lines.push('iam placing the order for these products. Are they Available');
+
+        const lines = [
+          headerLine,
+          '',
+          ...itemLines,
+          '',
+          `Total: ${formatINR(getBasketTotal())}`
+        ];
 
         const waUrl = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
         state.basketOpen = false;
