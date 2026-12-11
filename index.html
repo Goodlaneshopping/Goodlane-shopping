@@ -466,8 +466,51 @@
       githubConnected: false,
       detailsProductId: null,
       buyProductId: null,
+      buyQty: 1,
+      basket: [],                // [{ productId, qty }]
+      basketOpen: false,
       introDone: false
     };
+
+    const BASKET_STORAGE_KEY = 'gl_basket_v1';
+
+    function loadBasket() {
+      try {
+        const raw = localStorage.getItem(BASKET_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) state.basket = parsed;
+        }
+      } catch (_) {}
+    }
+
+    function saveBasket() {
+      try {
+        localStorage.setItem(BASKET_STORAGE_KEY, JSON.stringify(state.basket));
+      } catch (_) {}
+    }
+
+    function getBasketItems() {
+      return state.basket
+        .map(entry => {
+          const product = getProductById(entry.productId);
+          return product ? { product, qty: entry.qty } : null;
+        })
+        .filter(Boolean);
+    }
+
+    function getBasketCount() {
+      return getBasketItems().reduce((sum, item) => sum + item.qty, 0);
+    }
+
+    function getBasketTotal() {
+      return getBasketItems().reduce((sum, item) => sum + (Number(item.product.price || 0) * item.qty), 0);
+    }
+
+    function getBasketItemQty(productId) {
+      const found = state.basket.find(item => item.productId === productId);
+      return found ? found.qty : 0;
+    }
 
     function formatINR(num) {
       return '₹' + Number(num || 0).toLocaleString('en-IN');
@@ -648,6 +691,7 @@
 
       openDetails(productId) {
         state.detailsProductId = productId;
+        state.basketOpen = false;
         renderModals();
       },
 
@@ -658,7 +702,9 @@
 
       openBuyModal(productId) {
         state.detailsProductId = null;
+        state.basketOpen = false;
         state.buyProductId = productId;
+        state.buyQty = 1;
         renderModals();
       },
 
@@ -667,29 +713,99 @@
         renderModals();
       },
 
+      setBuyQty(delta) {
+        state.buyQty = Math.max(1, (state.buyQty || 1) + delta);
+        renderModals();
+      },
+
+      addToBasket(productId, qty = 1) {
+        const product = getProductById(productId);
+        if (!product) return;
+        const existing = state.basket.find(item => item.productId === productId);
+        if (existing) {
+          existing.qty += qty;
+        } else {
+          state.basket.push({ productId, qty });
+        }
+        saveBasket();
+        render();
+        showToast(`Added ${product.code || product.name} to Basket`);
+      },
+
+      updateBasketQty(productId, delta) {
+        const idx = state.basket.findIndex(item => item.productId === productId);
+        if (idx === -1) return;
+        const nextQty = state.basket[idx].qty + delta;
+        if (nextQty <= 0) {
+          state.basket.splice(idx, 1);
+        } else {
+          state.basket[idx].qty = nextQty;
+        }
+        saveBasket();
+        render();
+      },
+
+      removeFromBasket(productId) {
+        state.basket = state.basket.filter(item => item.productId !== productId);
+        saveBasket();
+        render();
+        showToast('Removed from Basket');
+      },
+
+      clearBasket() {
+        state.basket = [];
+        saveBasket();
+        render();
+        showToast('Basket cleared');
+      },
+
+      openBasket() {
+        state.detailsProductId = null;
+        state.buyProductId = null;
+        state.basketOpen = true;
+        renderModals();
+      },
+
+      closeBasket() {
+        state.basketOpen = false;
+        renderModals();
+      },
+
       confirmWhatsAppOrder(productId) {
         const product = getProductById(productId);
         if (!product) return;
 
-        const lines = [];
-        if (product.image) {
-          if (/^https?:\/\//i.test(product.image)) {
-            lines.push(product.image);
-          } else if (window.location.protocol.startsWith('http')) {
-            lines.push(new URL(encodeURI(product.image), window.location.href).href);
-          }
-        }
-        lines.push(`Product: ${product.name}`);
-        if (product.code) {
-          lines.push(`Code: ${product.code}`);
-        }
-        if (product.price) {
-          lines.push(`Price: ${formatINR(product.price)}`);
-        }
-        lines.push('iam placing the order for this product. Is it Available');
+        const qty = state.buyQty || 1;
+        const itemLabel = product.code || product.name;
+        const total = Number(product.price || 0) * qty;
+        const lines = [
+          `1. ${itemLabel} - ${qty} qnt`,
+          '',
+          `Total: ${formatINR(total)}`,
+          'iam placing the order for this product. Is it Available'
+        ];
 
         const waUrl = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
         state.buyProductId = null;
+        renderModals();
+        showToast('Redirecting to WhatsApp...');
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+      },
+
+      confirmBasketWhatsAppOrder() {
+        const basketItems = getBasketItems();
+        if (basketItems.length === 0) return;
+
+        const lines = basketItems.map((item, idx) => {
+          const itemLabel = item.product.code || item.product.name;
+          return `${idx + 1}. ${itemLabel} - ${item.qty} qnt`;
+        });
+        lines.push('');
+        lines.push(`Total: ${formatINR(getBasketTotal())}`);
+        lines.push('iam placing the order for these products. Are they Available');
+
+        const waUrl = `https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent(lines.join('\n'))}`;
+        state.basketOpen = false;
         renderModals();
         showToast('Redirecting to WhatsApp...');
         window.open(waUrl, '_blank', 'noopener,noreferrer');
@@ -704,17 +820,30 @@
     // 6. VIEW RENDERERS (Category Page, Storefront, Modals)
     // =========================================================================
     function renderCategoryPage() {
+      const basketCount = getBasketCount();
       return `
         <div class="min-h-screen flex flex-col justify-between bg-[#F8F5E9] anim-view">
           <!-- Minimal Luxury Header -->
           <header class="sticky top-0 z-30 bg-[#F8F5E9]/90 backdrop-blur-md border-b border-[#073B19]/10">
-            <div class="max-w-7xl mx-auto px-5 sm:px-8 h-18 sm:h-20 flex items-center justify-between">
+            <div class="max-w-7xl mx-auto px-5 sm:px-8 h-18 sm:h-20 flex items-center justify-between gap-3">
               <div class="cursor-pointer" onclick="GL.backToCategories()">
                 ${getGoodlaneLogoSVG({ className: 'h-9 sm:h-11', showTagline: true })}
               </div>
-              <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#DCE8D9]/70 px-4 py-1.5 text-[11px] font-bold uppercase tracking-widest text-[#073B19]">
-                <i data-lucide="sparkles" class="h-3.5 w-3.5"></i> Curated Collection
-              </span>
+              <div class="flex items-center gap-3">
+                <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#DCE8D9]/70 px-4 py-1.5 text-[11px] font-bold uppercase tracking-widest text-[#073B19]">
+                  <i data-lucide="sparkles" class="h-3.5 w-3.5"></i> Curated Collection
+                </span>
+                <button
+                  onclick="GL.openBasket()"
+                  class="relative inline-flex items-center gap-2 rounded-full bg-[#073B19] hover:bg-[#0a5223] px-4 py-2 text-xs font-bold text-[#F8F5E9] shadow-sm transition-colors"
+                >
+                  <i data-lucide="shopping-basket" class="h-4 w-4"></i>
+                  <span class="hidden sm:inline">Basket</span>
+                  <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#F8F5E9] text-[#073B19] text-[11px] font-extrabold">
+                    ${basketCount}
+                  </span>
+                </button>
+              </div>
             </div>
           </header>
 
@@ -791,6 +920,7 @@
       const items = allFiltered.slice(0, state.visibleCount);
       const hasMore = allFiltered.length > items.length;
       const remaining = allFiltered.length - items.length;
+      const basketCount = getBasketCount();
 
       return `
         <div class="min-h-screen flex flex-col justify-between bg-white anim-view">
@@ -809,21 +939,31 @@
                 ${getGoodlaneLogoSVG({ className: 'h-8 sm:h-10', showTagline: false })}
               </div>
 
-              <div class="w-24 sm:w-28 flex justify-end">
+              <div class="flex items-center justify-end gap-2">
                 ${state.isSyncingGitHub ? `
                   <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#073B19]/70">
-                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5 animate-spin"></i> Syncing
+                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5 animate-spin"></i>
                   </span>
                 ` : getGitHubRepoInfo() ? `
                   <button
                     onclick="GL.syncFromGitHub(true)"
                     title="Refresh products from GitHub"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-[#073B19]/15 px-3 py-1.5 text-[11px] font-semibold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-[#073B19]/15 px-3 py-2 text-[11px] font-semibold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
                   >
-                    <i data-lucide="refresh-cw" class="h-3 w-3"></i>
-                    <span class="hidden sm:inline">Refresh</span>
+                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+                    <span class="hidden md:inline">Refresh</span>
                   </button>
                 ` : ''}
+                <button
+                  onclick="GL.openBasket()"
+                  class="relative inline-flex items-center gap-2 rounded-full bg-[#073B19] hover:bg-[#0a5223] px-3.5 sm:px-4 py-2 text-xs font-bold text-[#F8F5E9] shadow-sm transition-colors"
+                >
+                  <i data-lucide="shopping-basket" class="h-4 w-4"></i>
+                  <span class="hidden sm:inline">Basket</span>
+                  <span class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-[#F8F5E9] text-[#073B19] text-[11px] font-extrabold">
+                    ${basketCount}
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -851,30 +991,37 @@
 
           <!-- Category Products Canvas -->
           <main class="max-w-7xl w-full mx-auto px-4 sm:px-8 py-10 flex-1">
-            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[#073B19]/10 mb-8">
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-[#073B19]/10 mb-8">
               <div>
                 <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-[#073B19]/65">GOODLANE Collection</p>
                 <h1 class="font-serif-display text-3xl sm:text-4xl font-semibold text-[#073B19] mt-1">
                   ${escapeHTML(state.activeCategory)}
                 </h1>
-              </div>
-
-              <!-- Search Bar + Count (Great for 1,000+ products) -->
-              <div class="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
-                <div class="relative w-full sm:w-64">
-                  <i data-lucide="search" class="h-4 w-4 text-[#073B19]/50 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-                  <input
-                    id="gl-search-input"
-                    type="text"
-                    value="${escapeHTML(state.searchQuery)}"
-                    oninput="GL.setSearch(this.value)"
-                    placeholder="Search name or code..."
-                    class="w-full rounded-full border border-[#073B19]/20 bg-[#F8F5E9]/50 pl-10 pr-4 py-2 text-xs text-[#202020] outline-none focus:border-[#073B19] focus:bg-white transition-colors"
-                  />
-                </div>
-                <p class="text-xs font-semibold text-[#202020]/60 shrink-0 text-right">
+                <p class="mt-1 text-xs font-semibold text-[#202020]/60">
                   ${allFiltered.length} ${allFiltered.length === 1 ? 'Product' : 'Products'}
                 </p>
+              </div>
+
+              <!-- Search by Name or Code -->
+              <div class="relative w-full md:w-72">
+                <i data-lucide="search" class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-[#073B19]/55"></i>
+                <input
+                  id="gl-search-input"
+                  type="text"
+                  value="${escapeHTML(state.searchQuery)}"
+                  oninput="GL.setSearch(this.value)"
+                  placeholder="Search by name or code..."
+                  class="w-full rounded-full border border-[#073B19]/20 bg-[#F8F5E9]/60 pl-10 pr-9 py-2.5 text-xs font-medium text-[#202020] placeholder:text-[#202020]/45 outline-none focus:border-[#073B19] focus:bg-white transition-colors"
+                />
+                ${state.searchQuery ? `
+                  <button
+                    onclick="GL.setSearch('')"
+                    aria-label="Clear search"
+                    class="absolute right-3 top-1/2 -translate-y-1/2 text-[#073B19]/60 hover:text-[#073B19]"
+                  >
+                    <i data-lucide="x" class="h-3.5 w-3.5"></i>
+                  </button>
+                ` : ''}
               </div>
             </div>
 
@@ -960,6 +1107,46 @@
                             Buy Now
                           </button>
                         </div>
+
+                        <!-- 5. Add to Basket / Quantity Control Below Buy Now -->
+                        ${(() => {
+                          const inBasketQty = getBasketItemQty(prod.id);
+                          if (inBasketQty > 0) {
+                            return `
+                              <div class="mt-2.5 flex items-center justify-between rounded-xl border border-[#073B19]/25 bg-[#DCE8D9]/50 px-2.5 py-1.5">
+                                <button
+                                  onclick="GL.updateBasketQty('${escapeHTML(prod.id)}', -1)"
+                                  aria-label="Decrease quantity"
+                                  class="h-7 w-7 rounded-lg bg-white text-[#073B19] hover:bg-[#073B19] hover:text-[#F8F5E9] flex items-center justify-center font-bold shadow-xs transition-colors"
+                                >
+                                  <i data-lucide="minus" class="h-3.5 w-3.5"></i>
+                                </button>
+                                <button
+                                  onclick="GL.openBasket()"
+                                  class="text-xs font-bold text-[#073B19] hover:underline px-2"
+                                >
+                                  In Basket: ${inBasketQty}
+                                </button>
+                                <button
+                                  onclick="GL.updateBasketQty('${escapeHTML(prod.id)}', 1)"
+                                  aria-label="Increase quantity"
+                                  class="h-7 w-7 rounded-lg bg-[#073B19] text-[#F8F5E9] hover:bg-[#0a5223] flex items-center justify-center font-bold shadow-xs transition-colors"
+                                >
+                                  <i data-lucide="plus" class="h-3.5 w-3.5"></i>
+                                </button>
+                              </div>
+                            `;
+                          }
+                          return `
+                            <button
+                              onclick="GL.addToBasket('${escapeHTML(prod.id)}')"
+                              class="mt-2.5 w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#073B19] bg-white py-2.5 text-xs font-bold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
+                            >
+                              <i data-lucide="shopping-basket" class="h-3.5 w-3.5"></i>
+                              <span>Add to Basket</span>
+                            </button>
+                          `;
+                        })()}
                       </div>
                     </article>
                   `;
@@ -1054,10 +1241,11 @@
 
                   <div class="mt-5 flex gap-3">
                     <button
-                      onclick="GL.closeDetails()"
-                      class="flex-1 rounded-xl border border-[#073B19]/25 py-3 text-xs font-bold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
+                      onclick="GL.addToBasket('${escapeHTML(prod.id)}'); GL.closeDetails();"
+                      class="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#073B19] py-3 text-xs font-bold text-[#073B19] hover:bg-[#F8F5E9] transition-colors"
                     >
-                      Close
+                      <i data-lucide="shopping-basket" class="h-3.5 w-3.5"></i>
+                      <span>Add to Basket</span>
                     </button>
                     <button
                       onclick="GL.openBuyModal('${escapeHTML(prod.id)}')"
@@ -1075,12 +1263,14 @@
         }
       }
 
-      // 2. Buy Now -> "Place order on WhatsApp" Confirmation Pop-up
+      // 2. Buy Now -> "Place order on WhatsApp" Confirmation Pop-up (with Quantity Selector)
       if (state.buyProductId) {
         const prod = getProductById(state.buyProductId);
         if (prod) {
           const imgSrc = /^https?:\/\//i.test(prod.image) ? prod.image : encodeURI(prod.image);
           const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
+          const qty = state.buyQty || 1;
+          const totalPrice = Number(prod.price || 0) * qty;
           root.innerHTML = `
             <div
               onclick="if(event.target === this) GL.closeBuyModal()"
@@ -1095,7 +1285,7 @@
                   Place order on WhatsApp
                 </h3>
                 <p class="mt-1.5 text-xs text-[#202020]/65">
-                  You will be redirected to WhatsApp to confirm availability and place your order.
+                  Select quantity and confirm to send your product code on WhatsApp.
                 </p>
 
                 <div class="mt-5 flex items-center gap-3.5 rounded-2xl bg-[#F8F5E9] p-3 text-left border border-[#073B19]/10">
@@ -1108,11 +1298,36 @@
                   <div class="min-w-0 flex-1">
                     <p class="text-sm font-bold text-[#202020] truncate">${escapeHTML(prod.name)}</p>
                     ${prod.code ? `<p class="text-[11px] font-semibold text-[#073B19]/60">Code: ${escapeHTML(prod.code)}</p>` : ''}
-                    <p class="text-sm font-extrabold text-[#073B19] mt-0.5">${formatINR(prod.price)}</p>
+                    <p class="text-sm font-extrabold text-[#073B19] mt-0.5">${formatINR(prod.price)} each</p>
                   </div>
                 </div>
 
-                <div class="mt-6 grid grid-cols-2 gap-3">
+                <!-- Quantity Selector -->
+                <div class="mt-4 flex items-center justify-between rounded-2xl border border-[#073B19]/15 px-4 py-2.5">
+                  <span class="text-xs font-bold text-[#073B19]">Quantity</span>
+                  <div class="flex items-center gap-3">
+                    <button
+                      onclick="GL.setBuyQty(-1)"
+                      class="h-8 w-8 rounded-lg bg-[#F8F5E9] hover:bg-[#DCE8D9] text-[#073B19] flex items-center justify-center transition-colors"
+                    >
+                      <i data-lucide="minus" class="h-3.5 w-3.5"></i>
+                    </button>
+                    <span class="min-w-[24px] text-sm font-extrabold text-[#073B19]">${qty}</span>
+                    <button
+                      onclick="GL.setBuyQty(1)"
+                      class="h-8 w-8 rounded-lg bg-[#073B19] hover:bg-[#0a5223] text-[#F8F5E9] flex items-center justify-center transition-colors"
+                    >
+                      <i data-lucide="plus" class="h-3.5 w-3.5"></i>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="mt-3 flex items-center justify-between px-1 text-sm font-extrabold text-[#073B19]">
+                  <span>Total</span>
+                  <span>${formatINR(totalPrice)}</span>
+                </div>
+
+                <div class="mt-5 grid grid-cols-2 gap-3">
                   <button
                     onclick="GL.closeBuyModal()"
                     class="rounded-xl border border-gray-200 py-3 text-xs font-bold text-[#202020]/75 hover:bg-gray-50 transition-colors"
@@ -1133,6 +1348,142 @@
           if (window.lucide) lucide.createIcons();
           return;
         }
+      }
+
+      // 3. Basket Slide-Over Drawer (Multiple Products + Quantities + Total + Buy All)
+      if (state.basketOpen) {
+        const basketItems = getBasketItems();
+        const totalCount = getBasketCount();
+        const totalAmount = getBasketTotal();
+
+        root.innerHTML = `
+          <div
+            onclick="if(event.target === this) GL.closeBasket()"
+            class="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-xs"
+          >
+            <div class="anim-view w-full max-w-md bg-white h-full flex flex-col shadow-2xl">
+              <!-- Drawer Header -->
+              <div class="p-5 bg-[#F8F5E9] border-b border-[#073B19]/10 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <div class="h-9 w-9 rounded-xl bg-[#073B19] text-[#F8F5E9] flex items-center justify-center">
+                    <i data-lucide="shopping-basket" class="h-4 w-4"></i>
+                  </div>
+                  <div>
+                    <h3 class="font-serif-display text-xl font-semibold text-[#073B19]">Your Basket</h3>
+                    <p class="text-[11px] font-semibold text-[#073B19]/65">${totalCount} ${totalCount === 1 ? 'item' : 'items'} selected</p>
+                  </div>
+                </div>
+                <button
+                  onclick="GL.closeBasket()"
+                  aria-label="Close basket"
+                  class="h-9 w-9 rounded-full hover:bg-black/5 text-[#202020] flex items-center justify-center transition-colors"
+                >
+                  <i data-lucide="x" class="h-5 w-5"></i>
+                </button>
+              </div>
+
+              <!-- Basket Items List -->
+              <div class="flex-1 overflow-y-auto p-5 space-y-4">
+                ${basketItems.length === 0 ? `
+                  <div class="h-full flex flex-col items-center justify-center text-center py-16">
+                    <div class="h-14 w-14 rounded-2xl bg-[#F8F5E9] text-[#073B19]/50 flex items-center justify-center mb-3">
+                      <i data-lucide="shopping-basket" class="h-7 w-7"></i>
+                    </div>
+                    <p class="font-serif-display text-xl font-semibold text-[#073B19]">Your basket is empty</p>
+                    <p class="mt-1 text-xs text-[#202020]/60 max-w-xs">
+                      Tap "Add to Basket" on any products you like to collect them and order together on WhatsApp.
+                    </p>
+                    <button
+                      onclick="GL.closeBasket()"
+                      class="mt-5 rounded-full bg-[#073B19] px-6 py-2.5 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223] transition-colors"
+                    >
+                      Continue Shopping
+                    </button>
+                  </div>
+                ` : basketItems.map(({ product, qty }) => {
+                  const imgSrc = /^https?:\/\//i.test(product.image) ? product.image : encodeURI(product.image);
+                  const fallbackSrc = product.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
+                  return `
+                    <div class="flex gap-3.5 pb-4 border-b border-[#073B19]/10">
+                      <img
+                        src="${escapeHTML(imgSrc)}"
+                        alt="${escapeHTML(product.name)}"
+                        onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
+                        class="h-20 w-20 rounded-2xl object-cover shrink-0 bg-[#F8F5E9]"
+                      />
+                      <div class="min-w-0 flex-1 flex flex-col justify-between">
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="min-w-0">
+                            <p class="text-sm font-bold text-[#202020] truncate">${escapeHTML(product.name)}</p>
+                            ${product.code ? `<p class="text-[11px] font-semibold uppercase tracking-wider text-[#073B19]/65">Code: ${escapeHTML(product.code)}</p>` : ''}
+                          </div>
+                          <button
+                            onclick="GL.removeFromBasket('${escapeHTML(product.id)}')"
+                            aria-label="Remove item"
+                            class="p-1 text-gray-400 hover:text-red-600 transition-colors"
+                          >
+                            <i data-lucide="trash-2" class="h-4 w-4"></i>
+                          </button>
+                        </div>
+
+                        <div class="mt-2.5 flex items-center justify-between">
+                          <div class="flex items-center gap-2 rounded-xl border border-[#073B19]/15 bg-[#F8F5E9]/60 p-1">
+                            <button
+                              onclick="GL.updateBasketQty('${escapeHTML(product.id)}', -1)"
+                              class="h-6 w-6 rounded-lg bg-white text-[#073B19] hover:bg-[#DCE8D9] flex items-center justify-center transition-colors"
+                            >
+                              <i data-lucide="minus" class="h-3 w-3"></i>
+                            </button>
+                            <span class="min-w-[20px] text-center text-xs font-extrabold text-[#073B19]">${qty}</span>
+                            <button
+                              onclick="GL.updateBasketQty('${escapeHTML(product.id)}', 1)"
+                              class="h-6 w-6 rounded-lg bg-[#073B19] text-[#F8F5E9] hover:bg-[#0a5223] flex items-center justify-center transition-colors"
+                            >
+                              <i data-lucide="plus" class="h-3 w-3"></i>
+                            </button>
+                          </div>
+                          <div class="text-right">
+                            <p class="text-sm font-extrabold text-[#073B19]">${formatINR(Number(product.price || 0) * qty)}</p>
+                            ${qty > 1 ? `<p class="text-[10px] text-[#202020]/55">${formatINR(product.price)} × ${qty}</p>` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+
+              <!-- Basket Footer: Total & Buy All on WhatsApp -->
+              ${basketItems.length > 0 ? `
+                <div class="p-5 bg-[#F8F5E9] border-t border-[#073B19]/10 space-y-3.5">
+                  <div class="flex items-center justify-between text-xs text-[#202020]/70">
+                    <span>Total Items</span>
+                    <span class="font-bold text-[#073B19]">${totalCount}</span>
+                  </div>
+                  <div class="flex items-center justify-between text-lg font-extrabold text-[#073B19]">
+                    <span>Total Price</span>
+                    <span>${formatINR(totalAmount)}</span>
+                  </div>
+                  <button
+                    onclick="GL.confirmBasketWhatsAppOrder()"
+                    class="w-full rounded-xl bg-[#25D366] py-3.5 text-xs sm:text-sm font-bold text-white hover:brightness-95 shadow-md transition-all flex items-center justify-center gap-2"
+                  >
+                    <i data-lucide="message-circle" class="h-4 w-4"></i>
+                    <span>Buy All on WhatsApp (${formatINR(totalAmount)})</span>
+                  </button>
+                  <button
+                    onclick="GL.clearBasket()"
+                    class="w-full py-1.5 text-[11px] font-semibold text-[#073B19]/65 hover:text-red-600 transition-colors"
+                  >
+                    Clear Basket
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
       }
 
       root.innerHTML = '';
@@ -1178,10 +1529,12 @@
       if (e.key === 'Escape') {
         if (state.detailsProductId) GL.closeDetails();
         if (state.buyProductId) GL.closeBuyModal();
+        if (state.basketOpen) GL.closeBasket();
       }
     });
 
     window.onload = function () {
+      loadBasket();
       render();
       playBrandIntro();
       GL.syncFromGitHub();
