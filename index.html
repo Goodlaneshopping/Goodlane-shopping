@@ -400,21 +400,10 @@
     }
 
     // Fallback catalog (shown only until DRIVE_SYNC_URL is connected)
-    const PRODUCTS = [
-      {
-        id: 'gl-hd-01',
-        code: 'HD-01',
-        category: 'Home Decor',
-        name: 'Artificial Plants',
-        price: 199,
-        image: 'SKINSHINE Delightful Poted Artificial Multicolor Decor.png',
-        fallbackImage: 'https://images.unsplash.com/photo-1485955900006-10f4d324d411?auto=format&fit=crop&w=800&q=80',
-        details: 'SKINSHINE Delightful Poted Artificial Multicolor Decor | Fake Plants | Artificial Plants ( Pack of 8)'
-      }
-    ];
+    const PRODUCTS = [];
 
     // Live runtime catalog (auto-populates directly from Google Drive)
-    let liveProducts = [...PRODUCTS];
+    let liveProducts = [];
 
     // Helper: removes outer parentheses if someone literally writes "(Name)"
     function unwrapSegment(str) {
@@ -425,12 +414,15 @@
 
     // Parses Google Drive image filenames formatted as:
     //   Name - Code - Price - Details.png
-    // Example:
-    //   Artificial Plants - HD-01 - 199 - SKINSHINE Delightful Poted Artificial Multicolor Decor (Pack of 8).png
+    // Handles both " - " and loose spacing around dashes while keeping codes like "HD-01" intact.
     function parseDriveFilename(filename) {
       const base = String(filename || '').replace(/\.[^/.]+$/, '').trim();
-      // Split on " - " (with spaces) so hyphens inside codes like "HD-01" stay intact
-      const parts = base.split(/\s+-\s+/).map(unwrapSegment).filter(Boolean);
+      let parts = base.split(/\s+-\s+/).map(unwrapSegment).filter(Boolean);
+
+      // Fallback if spaces around dashes were missed on one side (e.g. "Name -Code - 199")
+      if (parts.length < 2) {
+        parts = base.split(/\s*-\s+/).map(unwrapSegment).filter(Boolean);
+      }
 
       if (parts.length >= 4) {
         const name = parts[0];
@@ -463,6 +455,7 @@
       detailsProductId: null,
       buyProductId: null,
       isSyncingDrive: false,
+      driveSyncError: null,
       introDone: false
     };
 
@@ -513,6 +506,7 @@
         lastDriveSyncAt = now;
 
         state.isSyncingDrive = true;
+        state.driveSyncError = null;
         render();
 
         try {
@@ -521,20 +515,27 @@
             method: 'GET',
             redirect: 'follow'
           });
-          if (!res.ok) throw new Error('Drive sync request failed');
-          const data = await res.json();
+
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+
+          const rawText = await res.text();
+          let data;
+          try {
+            data = JSON.parse(rawText);
+          } catch (parseErr) {
+            throw new Error('Apps Script returned HTML instead of JSON. Redeploy with "Who has access: Anyone".');
+          }
 
           if (!data || data.error) {
-            console.warn('GOODLANE Drive Sync Response Error:', data && data.error);
-            return;
+            throw new Error((data && data.error) || 'Empty response from Google Drive');
           }
 
           const syncedList = [];
-          const syncedCategories = new Set();
 
           Object.keys(data).forEach(catName => {
             const files = Array.isArray(data[catName]) ? data[catName] : [];
-            syncedCategories.add(catName);
 
             files.forEach(file => {
               const parsed = parseDriveFilename(file.name);
@@ -555,11 +556,10 @@
             });
           });
 
-          // Keep fallback items only for categories not yet connected in Drive
-          const unsyncedProducts = PRODUCTS.filter(p => !syncedCategories.has(p.category));
-          liveProducts = [...syncedList, ...unsyncedProducts];
+          liveProducts = syncedList;
         } catch (err) {
           console.warn('GOODLANE Drive Sync Error:', err);
+          state.driveSyncError = err.message || 'Could not reach Google Drive sync URL.';
         } finally {
           state.isSyncingDrive = false;
           render();
@@ -763,47 +763,56 @@
                   <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#073B19]/70">
                     <i data-lucide="refresh-cw" class="h-3.5 w-3.5 animate-spin"></i> Syncing...
                   </span>
-                ` : ''}
+                ` : `
+                  <button
+                    onclick="GL.syncFromGoogleDrive(true)"
+                    title="Refresh from Google Drive"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-[#F8F5E9] hover:bg-[#DCE8D9] px-3 py-1.5 text-[11px] font-bold text-[#073B19] transition-colors"
+                  >
+                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
+                    <span class="hidden sm:inline">Refresh</span>
+                  </button>
+                `}
               </div>
             </div>
 
             <!-- Horizontal 6-Category Switcher Pills -->
-            <div class="border-t border-[#073B19]/5 bg-[#F8F5E9]/60">
-              <div class="max-w-7xl mx-auto px-4 sm:px-8 py-2.5 flex items-center gap-2 overflow-x-auto no-scrollbar">
-                ${CATEGORIES.map(cat => {
-                  const active = cat.id === state.activeCategory;
-                  return `
-                    <button
-                      onclick="GL.switchCategory('${escapeHTML(cat.id)}')"
-                      class="shrink-0 rounded-full px-4 py-1.5 text-xs font-semibold transition-all ${
-                        active
-                          ? 'bg-[#073B19] text-[#F8F5E9] shadow-sm'
-                          : 'bg-white text-[#202020]/75 border border-[#073B19]/10 hover:border-[#073B19]/40 hover:text-[#073B19]'
-                      }"
-                    >
-                      ${escapeHTML(cat.title)}
-                    </button>
-                  `;
-                }).join('')}
+            ${state.isSyncingDrive && items.length === 0 ? `
+              <div class="rounded-3xl bg-[#F8F5E9]/60 border border-[#073B19]/10 py-20 px-6 text-center">
+                <div class="h-14 w-14 rounded-2xl bg-[#DCE8D9] text-[#073B19] flex items-center justify-center mx-auto mb-4">
+                  <i data-lucide="refresh-cw" class="h-6 w-6 animate-spin"></i>
+                </div>
+                <h2 class="font-serif-display text-2xl font-semibold text-[#073B19]">Loading Collection...</h2>
+                <p class="mt-2 text-sm text-[#202020]/65">Fetching the latest products from Google Drive.</p>
               </div>
-            </div>
-          </header>
-
-          <!-- Category Products Canvas -->
-          <main class="max-w-7xl w-full mx-auto px-4 sm:px-8 py-10 flex-1">
-            <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 pb-6 border-b border-[#073B19]/10 mb-8">
-              <div>
-                <p class="text-[11px] font-bold uppercase tracking-[0.2em] text-[#073B19]/65">GOODLANE Collection</p>
-                <h1 class="font-serif-display text-3xl sm:text-4xl font-semibold text-[#073B19] mt-1">
-                  ${escapeHTML(state.activeCategory)}
-                </h1>
+            ` : state.driveSyncError && items.length === 0 ? `
+              <div class="rounded-3xl bg-amber-50 border border-amber-200 py-14 px-6 text-center max-w-xl mx-auto">
+                <div class="h-12 w-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto mb-3">
+                  <i data-lucide="alert-circle" class="h-6 w-6"></i>
+                </div>
+                <h2 class="font-serif-display text-xl font-semibold text-[#073B19]">Google Drive Sync Needs Permission</h2>
+                <p class="mt-2 text-xs text-[#202020]/75 leading-relaxed">
+                  Your website couldn't read your Apps Script link yet (${escapeHTML(state.driveSyncError)}).
+                  In Google Apps Script, click <strong>Deploy → Manage deployments → Edit</strong> and make sure <strong>Who has access</strong> is set to <strong>Anyone</strong>.
+                </p>
+                <div class="mt-5 flex flex-wrap justify-center gap-2.5">
+                  <a
+                    href="${escapeHTML(DRIVE_SYNC_URL)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 rounded-full border border-[#073B19]/25 bg-white px-5 py-2 text-xs font-bold text-[#073B19] hover:bg-[#F8F5E9]"
+                  >
+                    Test Apps Script Link
+                  </a>
+                  <button
+                    onclick="GL.syncFromGoogleDrive(true)"
+                    class="inline-flex items-center gap-1.5 rounded-full bg-[#073B19] px-5 py-2 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223]"
+                  >
+                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i> Retry Sync
+                  </button>
+                </div>
               </div>
-              <p class="text-xs font-semibold text-[#202020]/60">
-                ${items.length} ${items.length === 1 ? 'Product' : 'Products'}
-              </p>
-            </div>
-
-            ${items.length === 0 ? `
+            ` : items.length === 0 ? `
               <div class="rounded-3xl bg-[#F8F5E9]/60 border border-[#073B19]/10 py-20 px-6 text-center">
                 <div class="h-14 w-14 rounded-2xl bg-[#DCE8D9] text-[#073B19] flex items-center justify-center mx-auto mb-4">
                   <i data-lucide="shopping-bag" class="h-6 w-6"></i>
