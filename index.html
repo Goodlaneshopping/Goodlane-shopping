@@ -372,7 +372,7 @@
     // Once pasted, any image added in Google Drive named as:
     //   Name - Code - Price - Details.png
     // will automatically appear on your website!
-    const DRIVE_SYNC_URL = '';
+    const DRIVE_SYNC_URL = 'https://script.google.com/macros/s/AKfycbxQV99OIFJH0yVx-NVaa-_YK3T87ROiy4bmWwUmeyL0aiPVKDdQCC7U1Yep1wKrVmWZzQ/exec';
 
     // Connected Google Drive Folder IDs by Category
     const DRIVE_FOLDER_IDS = {
@@ -502,29 +502,44 @@
     // =========================================================================
     // 5. INTERACTIVE ACTIONS & LIVE GOOGLE DRIVE SYNC
     // =========================================================================
+    let lastDriveSyncAt = 0;
+
     const GL = {
       // Fetches live images & parsed details from Google Drive via Apps Script Web App
-      async syncFromGoogleDrive() {
+      async syncFromGoogleDrive(force = false) {
         if (!DRIVE_SYNC_URL || !DRIVE_SYNC_URL.trim()) return;
+        const now = Date.now();
+        if (!force && now - lastDriveSyncAt < 30000) return;
+        lastDriveSyncAt = now;
+
         state.isSyncingDrive = true;
         render();
 
         try {
           const sep = DRIVE_SYNC_URL.includes('?') ? '&' : '?';
-          const res = await fetch(`${DRIVE_SYNC_URL.trim()}${sep}t=${Date.now()}`);
+          const res = await fetch(`${DRIVE_SYNC_URL.trim()}${sep}t=${now}`, {
+            method: 'GET',
+            redirect: 'follow'
+          });
           if (!res.ok) throw new Error('Drive sync request failed');
           const data = await res.json();
+
+          if (!data || data.error) {
+            console.warn('GOODLANE Drive Sync Response Error:', data && data.error);
+            return;
+          }
 
           const syncedList = [];
           const syncedCategories = new Set();
 
-          Object.keys(data || {}).forEach(catName => {
+          Object.keys(data).forEach(catName => {
             const files = Array.isArray(data[catName]) ? data[catName] : [];
             syncedCategories.add(catName);
 
             files.forEach(file => {
               const parsed = parseDriveFilename(file.name);
               const driveImgUrl = `https://drive.google.com/thumbnail?id=${file.id}&sz=w1000`;
+              const lh3FallbackUrl = `https://lh3.googleusercontent.com/d/${file.id}=w1000`;
               const fileDesc = file.description ? String(file.description).trim() : '';
 
               syncedList.push({
@@ -534,7 +549,7 @@
                 name: parsed.name || 'GOODLANE Product',
                 price: parsed.price || 0,
                 image: driveImgUrl,
-                fallbackImage: 'https://placehold.co/600x750/F8F5E9/073B19?text=GOODLANE',
+                fallbackImage: lh3FallbackUrl,
                 details: parsed.details || fileDesc || 'Curated GOODLANE find. Tap Buy Now to confirm availability and place your order on WhatsApp.'
               });
             });
@@ -1070,10 +1085,17 @@
       }
     });
 
+    // Auto-refresh Drive products when returning to the tab
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        GL.syncFromGoogleDrive(false);
+      }
+    });
+
     window.onload = function () {
       render();
       playBrandIntro();
-      GL.syncFromGoogleDrive();
+      GL.syncFromGoogleDrive(true);
     };
   </script>
 </body>
