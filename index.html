@@ -370,7 +370,18 @@
     // ADD ALL YOUR PRODUCTS DIRECTLY HERE:
     // Put your product image files in the same GitHub folder as index.html
     // (or paste any direct https:// image URL).
-    const PRODUCTS = [];
+    const PRODUCTS = [
+      {
+        id: 'gl-hd-0002',
+        category: 'Home Decor',
+        name: 'Artificial Plant',
+        code: 'HD_0002',
+        price: 199,
+        details: 'Brozzo Artificial decorative bonsai wild flowers plants pack of -8 , size ( 15 cm )',
+        image: 'Artifical plant - HD_0002 - 199 - Brozzo Artificial decorative bonsai wild flowers plants pack of -8 , size ( 15 cm ).png',
+        fallbackImage: 'https://placehold.co/600x600/F8F5E9/073B19?text=HD_0002'
+      }
+    ];
 
     // =========================================================================
     // 4. APPLICATION STATE & HELPERS
@@ -481,8 +492,13 @@
         if (!product) return;
 
         const lines = [];
-        if (product.image && /^https?:\/\//i.test(product.image)) {
-          lines.push(product.image);
+        if (product.image) {
+          if (/^https?:\/\//i.test(product.image)) {
+            lines.push(product.image);
+          } else if (window.location.protocol.startsWith('http')) {
+            // Automatically resolves the full live GitHub Pages image URL
+            lines.push(new URL(encodeURI(product.image), window.location.href).href);
+          }
         }
         lines.push(`Product: ${product.name}`);
         if (product.code) {
@@ -678,7 +694,7 @@
                         class="relative aspect-[4/4] w-full overflow-hidden bg-[#F8F5E9] cursor-pointer"
                       >
                         <img
-                          src="${escapeHTML(prod.image)}"
+                          src="${escapeHTML(encodeURI(prod.image))}"
                           alt="${escapeHTML(prod.name)}"
                           loading="lazy"
                           onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
@@ -765,7 +781,7 @@
 
                 <div class="h-64 sm:h-72 w-full bg-[#F8F5E9] overflow-hidden">
                   <img
-                    src="${escapeHTML(prod.image)}"
+                    src="${escapeHTML(encodeURI(prod.image))}"
                     alt="${escapeHTML(prod.name)}"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-full w-full object-cover"
@@ -845,7 +861,7 @@
 
                 <div class="mt-5 flex items-center gap-3.5 rounded-2xl bg-[#F8F5E9] p-3 text-left border border-[#073B19]/10">
                   <img
-                    src="${escapeHTML(prod.image)}"
+                    src="${escapeHTML(encodeURI(prod.image))}"
                     alt="${escapeHTML(prod.name)}"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-14 w-14 rounded-xl object-cover shrink-0"
