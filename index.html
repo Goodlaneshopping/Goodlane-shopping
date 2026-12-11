@@ -362,89 +362,15 @@
     ];
 
     // =========================================================================
-    // 3. STORE CONFIGURATION, LIVE GOOGLE DRIVE SYNC & PRODUCT DETAILS
+    // 3. STORE CONFIGURATION & DIRECT PRODUCTS CATALOG
     // =========================================================================
     // Replace with your WhatsApp number including country code (e.g. '919876543210')
     const STORE_WHATSAPP_NUMBER = '919876543210';
 
-    // LIVE GOOGLE DRIVE AUTO-SYNC:
-    // Paste your Google Apps Script Web App URL below (ends with /exec).
-    // Once pasted, any image added in Google Drive named as:
-    //   Name - Code - Price - Details.png
-    // will automatically appear on your website!
-    const DRIVE_SYNC_URL = 'https://script.google.com/macros/s/AKfycbxQV99OIFJH0yVx-NVaa-_YK3T87ROiy4bmWwUmeyL0aiPVKDdQCC7U1Yep1wKrVmWZzQ/exec';
-
-    // Connected Google Drive Folder IDs by Category
-    const DRIVE_FOLDER_IDS = {
-      'Home Decor': '1w_nriQdiBOaiNUT3ZSVnfq_Ypusxm8nz',
-      'Kitchen Usefuls': '',
-      'Bedroom Essentials': '',
-      'Bathroom Products': '',
-      'Productive Items': '',
-      'Others': ''
-    };
-
-    // Automatically converts any Google Drive share link or File ID into a direct displayable image URL
-    function resolveImageUrl(src) {
-      if (!src) return '';
-      const trimmed = String(src).trim();
-      const fileMatch = trimmed.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
-      if (fileMatch && fileMatch[1]) {
-        return `https://drive.google.com/thumbnail?id=${fileMatch[1]}&sz=w1000`;
-      }
-      const idMatch = trimmed.match(/[?&]id=([a-zA-Z0-9_-]+)/);
-      if (trimmed.includes('drive.google.com') && idMatch && idMatch[1]) {
-        return `https://drive.google.com/thumbnail?id=${idMatch[1]}&sz=w1000`;
-      }
-      return trimmed;
-    }
-
-    // Fallback catalog (shown only until DRIVE_SYNC_URL is connected)
+    // ADD ALL YOUR PRODUCTS DIRECTLY HERE:
+    // Put your product image files in the same GitHub folder as index.html
+    // (or paste any direct https:// image URL).
     const PRODUCTS = [];
-
-    // Live runtime catalog (auto-populates directly from Google Drive)
-    let liveProducts = [];
-
-    // Helper: removes outer parentheses if someone literally writes "(Name)"
-    function unwrapSegment(str) {
-      const s = String(str || '').trim();
-      const match = s.match(/^\(([^()]+)\)$/);
-      return match ? match[1].trim() : s;
-    }
-
-    // Parses Google Drive image filenames formatted as:
-    //   Name - Code - Price - Details.png
-    // Handles both " - " and loose spacing around dashes while keeping codes like "HD-01" intact.
-    function parseDriveFilename(filename) {
-      const base = String(filename || '').replace(/\.[^/.]+$/, '').trim();
-      let parts = base.split(/\s+-\s+/).map(unwrapSegment).filter(Boolean);
-
-      // Fallback if spaces around dashes were missed on one side (e.g. "Name -Code - 199")
-      if (parts.length < 2) {
-        parts = base.split(/\s*-\s+/).map(unwrapSegment).filter(Boolean);
-      }
-
-      if (parts.length >= 4) {
-        const name = parts[0];
-        const code = parts[1].toUpperCase();
-        const priceNum = Number(parts[2].replace(/[^0-9.]/g, '')) || 0;
-        const details = parts.slice(3).join(' - ');
-        return { name, code, price: priceNum, details };
-      }
-
-      if (parts.length === 3) {
-        const name = parts[0];
-        const code = parts[1].toUpperCase();
-        const priceNum = Number(parts[2].replace(/[^0-9.]/g, '')) || 0;
-        return { name, code, price: priceNum, details: '' };
-      }
-
-      if (parts.length === 2) {
-        return { name: parts[0], code: parts[1].toUpperCase(), price: 0, details: '' };
-      }
-
-      return { name: base, code: '', price: 0, details: '' };
-    }
 
     // =========================================================================
     // 4. APPLICATION STATE & HELPERS
@@ -454,8 +380,6 @@
       activeCategory: 'Home Decor',
       detailsProductId: null,
       buyProductId: null,
-      isSyncingDrive: false,
-      driveSyncError: null,
       introDone: false
     };
 
@@ -473,7 +397,7 @@
     }
 
     function getProductById(id) {
-      return liveProducts.find(p => p.id === id) || null;
+      return PRODUCTS.find(p => p.id === id) || null;
     }
 
     function showToast(message) {
@@ -493,84 +417,9 @@
     }
 
     // =========================================================================
-    // 5. INTERACTIVE ACTIONS & LIVE GOOGLE DRIVE SYNC
+    // 5. INTERACTIVE ACTIONS
     // =========================================================================
-    let lastDriveSyncAt = 0;
-
     const GL = {
-      // Fetches live images & parsed details from Google Drive via Apps Script Web App
-      async syncFromGoogleDrive(force = false) {
-        if (!DRIVE_SYNC_URL || !DRIVE_SYNC_URL.trim()) return;
-        if (DRIVE_SYNC_URL.trim().endsWith('/dev')) {
-          state.driveSyncError = 'You used a /dev test link. Please use the /exec Web App URL from Deploy → New deployment.';
-          render();
-          return;
-        }
-        const now = Date.now();
-        if (!force && now - lastDriveSyncAt < 30000) return;
-        lastDriveSyncAt = now;
-
-        state.isSyncingDrive = true;
-        state.driveSyncError = null;
-        render();
-
-        try {
-          const sep = DRIVE_SYNC_URL.includes('?') ? '&' : '?';
-          const res = await fetch(`${DRIVE_SYNC_URL.trim()}${sep}t=${now}`, {
-            method: 'GET',
-            redirect: 'follow'
-          });
-
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status}`);
-          }
-
-          const rawText = await res.text();
-          let data;
-          try {
-            data = JSON.parse(rawText);
-          } catch (parseErr) {
-            throw new Error('Apps Script returned HTML instead of JSON. Redeploy with "Who has access: Anyone".');
-          }
-
-          if (!data || data.error) {
-            throw new Error((data && data.error) || 'Empty response from Google Drive');
-          }
-
-          const syncedList = [];
-
-          Object.keys(data).forEach(catName => {
-            const files = Array.isArray(data[catName]) ? data[catName] : [];
-
-            files.forEach(file => {
-              const parsed = parseDriveFilename(file.name);
-              const driveImgUrl = `https://drive.google.com/thumbnail?id=${file.id}&sz=w1000`;
-              const lh3FallbackUrl = `https://lh3.googleusercontent.com/d/${file.id}=w1000`;
-              const fileDesc = file.description ? String(file.description).trim() : '';
-
-              syncedList.push({
-                id: `drive-${file.id}`,
-                code: parsed.code || '',
-                category: catName,
-                name: parsed.name || 'GOODLANE Product',
-                price: parsed.price || 0,
-                image: driveImgUrl,
-                fallbackImage: lh3FallbackUrl,
-                details: parsed.details || fileDesc || 'Curated GOODLANE find. Tap Buy Now to confirm availability and place your order on WhatsApp.'
-              });
-            });
-          });
-
-          liveProducts = syncedList;
-        } catch (err) {
-          console.warn('GOODLANE Drive Sync Error:', err);
-          state.driveSyncError = err.message || 'Could not reach Google Drive sync URL.';
-        } finally {
-          state.isSyncingDrive = false;
-          render();
-        }
-      },
-
       openCategory(categoryId) {
         const app = document.getElementById('app');
         if (app) app.classList.add('opacity-0');
@@ -631,10 +480,9 @@
         const product = getProductById(productId);
         if (!product) return;
 
-        const imgUrl = resolveImageUrl(product.image);
         const lines = [];
-        if (imgUrl && /^https?:\/\//i.test(imgUrl)) {
-          lines.push(imgUrl);
+        if (product.image && /^https?:\/\//i.test(product.image)) {
+          lines.push(product.image);
         }
         lines.push(`Product: ${product.name}`);
         if (product.code) {
@@ -744,7 +592,7 @@
     }
 
     function renderStorePage() {
-      const items = liveProducts.filter(p => p.category === state.activeCategory);
+      const items = PRODUCTS.filter(p => p.category === state.activeCategory);
 
       return `
         <div class="min-h-screen flex flex-col justify-between bg-white anim-view">
@@ -763,22 +611,7 @@
                 ${getGoodlaneLogoSVG({ className: 'h-8 sm:h-10', showTagline: false })}
               </div>
 
-              <div class="w-24 sm:w-28 text-right">
-                ${state.isSyncingDrive ? `
-                  <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#073B19]/70">
-                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5 animate-spin"></i> Syncing...
-                  </span>
-                ` : `
-                  <button
-                    onclick="GL.syncFromGoogleDrive(true)"
-                    title="Refresh from Google Drive"
-                    class="inline-flex items-center gap-1.5 rounded-full bg-[#F8F5E9] hover:bg-[#DCE8D9] px-3 py-1.5 text-[11px] font-bold text-[#073B19] transition-colors"
-                  >
-                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i>
-                    <span class="hidden sm:inline">Refresh</span>
-                  </button>
-                `}
-              </div>
+              <div class="w-24 sm:w-28"></div>
             </div>
 
             <!-- Horizontal 6-Category Switcher Pills -->
@@ -817,42 +650,7 @@
               </p>
             </div>
 
-            ${state.isSyncingDrive && items.length === 0 ? `
-              <div class="rounded-3xl bg-[#F8F5E9]/60 border border-[#073B19]/10 py-20 px-6 text-center">
-                <div class="h-14 w-14 rounded-2xl bg-[#DCE8D9] text-[#073B19] flex items-center justify-center mx-auto mb-4">
-                  <i data-lucide="refresh-cw" class="h-6 w-6 animate-spin"></i>
-                </div>
-                <h2 class="font-serif-display text-2xl font-semibold text-[#073B19]">Loading Collection...</h2>
-                <p class="mt-2 text-sm text-[#202020]/65">Fetching the latest products from Google Drive.</p>
-              </div>
-            ` : state.driveSyncError && items.length === 0 ? `
-              <div class="rounded-3xl bg-amber-50 border border-amber-200 py-14 px-6 text-center max-w-xl mx-auto">
-                <div class="h-12 w-12 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto mb-3">
-                  <i data-lucide="alert-circle" class="h-6 w-6"></i>
-                </div>
-                <h2 class="font-serif-display text-xl font-semibold text-[#073B19]">Google Drive Sync Needs Permission</h2>
-                <p class="mt-2 text-xs text-[#202020]/75 leading-relaxed">
-                  Your website couldn't read your Apps Script link yet (${escapeHTML(state.driveSyncError)}).
-                  In Google Apps Script, click <strong>Deploy → Manage deployments → Edit</strong> and make sure <strong>Who has access</strong> is set to <strong>Anyone</strong>.
-                </p>
-                <div class="mt-5 flex flex-wrap justify-center gap-2.5">
-                  <a
-                    href="${escapeHTML(DRIVE_SYNC_URL)}"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1.5 rounded-full border border-[#073B19]/25 bg-white px-5 py-2 text-xs font-bold text-[#073B19] hover:bg-[#F8F5E9]"
-                  >
-                    Test Apps Script Link
-                  </a>
-                  <button
-                    onclick="GL.syncFromGoogleDrive(true)"
-                    class="inline-flex items-center gap-1.5 rounded-full bg-[#073B19] px-5 py-2 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223]"
-                  >
-                    <i data-lucide="refresh-cw" class="h-3.5 w-3.5"></i> Retry Sync
-                  </button>
-                </div>
-              </div>
-            ` : items.length === 0 ? `
+            ${items.length === 0 ? `
               <div class="rounded-3xl bg-[#F8F5E9]/60 border border-[#073B19]/10 py-20 px-6 text-center">
                 <div class="h-14 w-14 rounded-2xl bg-[#DCE8D9] text-[#073B19] flex items-center justify-center mx-auto mb-4">
                   <i data-lucide="shopping-bag" class="h-6 w-6"></i>
@@ -871,8 +669,7 @@
             ` : `
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                 ${items.map(prod => {
-                  const imgSrc = resolveImageUrl(prod.image);
-                  const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x750/F8F5E9/073B19?text=GOODLANE';
+                  const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
                   return `
                     <article class="group bg-white rounded-3xl border border-[#073B19]/10 overflow-hidden shadow-xs hover:shadow-xl transition-all duration-300 hover:-translate-y-1 flex flex-col">
                       <!-- 1. Product Image -->
@@ -881,10 +678,9 @@
                         class="relative aspect-[4/4] w-full overflow-hidden bg-[#F8F5E9] cursor-pointer"
                       >
                         <img
-                          src="${escapeHTML(imgSrc)}"
+                          src="${escapeHTML(prod.image)}"
                           alt="${escapeHTML(prod.name)}"
                           loading="lazy"
-                          referrerpolicy="no-referrer"
                           onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                           class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                         />
@@ -952,8 +748,7 @@
       if (state.detailsProductId) {
         const prod = getProductById(state.detailsProductId);
         if (prod) {
-          const imgSrc = resolveImageUrl(prod.image);
-          const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x750/F8F5E9/073B19?text=GOODLANE';
+          const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
           root.innerHTML = `
             <div
               onclick="if(event.target === this) GL.closeDetails()"
@@ -970,9 +765,8 @@
 
                 <div class="h-64 sm:h-72 w-full bg-[#F8F5E9] overflow-hidden">
                   <img
-                    src="${escapeHTML(imgSrc)}"
+                    src="${escapeHTML(prod.image)}"
                     alt="${escapeHTML(prod.name)}"
-                    referrerpolicy="no-referrer"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-full w-full object-cover"
                   />
@@ -1031,8 +825,7 @@
       if (state.buyProductId) {
         const prod = getProductById(state.buyProductId);
         if (prod) {
-          const imgSrc = resolveImageUrl(prod.image);
-          const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x750/F8F5E9/073B19?text=GOODLANE';
+          const fallbackSrc = prod.fallbackImage || 'https://placehold.co/600x600/F8F5E9/073B19?text=GOODLANE';
           root.innerHTML = `
             <div
               onclick="if(event.target === this) GL.closeBuyModal()"
@@ -1052,9 +845,8 @@
 
                 <div class="mt-5 flex items-center gap-3.5 rounded-2xl bg-[#F8F5E9] p-3 text-left border border-[#073B19]/10">
                   <img
-                    src="${escapeHTML(imgSrc)}"
+                    src="${escapeHTML(prod.image)}"
                     alt="${escapeHTML(prod.name)}"
-                    referrerpolicy="no-referrer"
                     onerror="this.onerror=null;this.src='${escapeHTML(fallbackSrc)}';"
                     class="h-14 w-14 rounded-xl object-cover shrink-0"
                   />
@@ -1134,17 +926,9 @@
       }
     });
 
-    // Auto-refresh Drive products when returning to the tab
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        GL.syncFromGoogleDrive(false);
-      }
-    });
-
     window.onload = function () {
       render();
       playBrandIntro();
-      GL.syncFromGoogleDrive(true);
     };
   </script>
 </body>
