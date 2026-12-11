@@ -469,6 +469,7 @@
       buyQty: 1,
       basket: [],                // [{ productId, qty }]
       basketOpen: false,
+      infoModal: null,           // 'about' | 'terms' | 'shipping' | 'contact' | null
       introDone: false
     };
 
@@ -692,6 +693,7 @@
       openDetails(productId) {
         state.detailsProductId = productId;
         state.basketOpen = false;
+        state.infoModal = null;
         renderModals();
       },
 
@@ -703,6 +705,7 @@
       openBuyModal(productId) {
         state.detailsProductId = null;
         state.basketOpen = false;
+        state.infoModal = null;
         state.buyProductId = productId;
         state.buyQty = 1;
         renderModals();
@@ -762,12 +765,26 @@
       openBasket() {
         state.detailsProductId = null;
         state.buyProductId = null;
+        state.infoModal = null;
         state.basketOpen = true;
         renderModals();
       },
 
       closeBasket() {
         state.basketOpen = false;
+        renderModals();
+      },
+
+      openInfoModal(section) {
+        state.detailsProductId = null;
+        state.buyProductId = null;
+        state.basketOpen = false;
+        state.infoModal = section;
+        renderModals();
+      },
+
+      closeInfoModal() {
+        state.infoModal = null;
         renderModals();
       },
 
@@ -914,8 +931,14 @@
 
           <!-- Minimal Footer -->
           <footer class="border-t border-[#073B19]/10 py-6 px-5 text-center text-xs text-[#073B19]/70">
-            <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div class="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
               <p>© ${new Date().getFullYear()} GOODLANE — A Better Way to Shop.</p>
+              <nav class="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 font-semibold text-[#073B19]">
+                <button onclick="GL.openInfoModal('about')" class="hover:underline transition-colors">About Us</button>
+                <button onclick="GL.openInfoModal('terms')" class="hover:underline transition-colors">Terms &amp; Conditions</button>
+                <button onclick="GL.openInfoModal('shipping')" class="hover:underline transition-colors">Shipping &amp; Returns</button>
+                <button onclick="GL.openInfoModal('contact')" class="hover:underline transition-colors">Contact Us</button>
+              </nav>
               <button onclick="GL.replayIntro()" class="inline-flex items-center gap-1.5 font-semibold text-[#073B19] hover:underline">
                 <i data-lucide="rotate-ccw" class="h-3.5 w-3.5"></i> Replay Intro
               </button>
@@ -1179,8 +1202,14 @@
 
           <!-- Minimal Footer -->
           <footer class="border-t border-[#073B19]/10 bg-[#F8F5E9]/50 py-6 px-5 text-center text-xs text-[#073B19]/70">
-            <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div class="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
               <p>© ${new Date().getFullYear()} GOODLANE — A Better Way to Shop.</p>
+              <nav class="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 font-semibold text-[#073B19]">
+                <button onclick="GL.openInfoModal('about')" class="hover:underline transition-colors">About Us</button>
+                <button onclick="GL.openInfoModal('terms')" class="hover:underline transition-colors">Terms &amp; Conditions</button>
+                <button onclick="GL.openInfoModal('shipping')" class="hover:underline transition-colors">Shipping &amp; Returns</button>
+                <button onclick="GL.openInfoModal('contact')" class="hover:underline transition-colors">Contact Us</button>
+              </nav>
               <button onclick="GL.replayIntro()" class="inline-flex items-center gap-1.5 font-semibold text-[#073B19] hover:underline">
                 <i data-lucide="rotate-ccw" class="h-3.5 w-3.5"></i> Replay Intro
               </button>
@@ -1496,6 +1525,134 @@
         return;
       }
 
+      // 4. Footer Info Modal (About Us, Terms & Conditions, Shipping & Returns, Contact Us)
+      if (state.infoModal) {
+        const infoContent = {
+          about: {
+            badge: 'Our Story',
+            title: 'About GOODLANE',
+            body: `
+              <p>Welcome to <strong>GOODLANE — A Better Way to Shop</strong>. We handpick practical, stylish, and budget-friendly essentials across <strong>Home Decor, Kitchen Usefuls, Bedroom Essentials, Bathroom Products, Productive Items,</strong> and everyday lifestyle finds.</p>
+              <p class="mt-3">Our goal is simple: make everyday shopping fast, transparent, and personal. Browse our curated departments, add your favourite items to your Basket, and confirm availability and place your order directly with us on WhatsApp.</p>
+              <div class="mt-4 grid grid-cols-2 gap-3 text-xs">
+                <div class="rounded-2xl bg-[#F8F5E9] p-3 border border-[#073B19]/10">
+                  <p class="font-bold text-[#073B19]">Curated Quality</p>
+                  <p class="mt-0.5 text-[#202020]/70">Handpicked daily-use products at honest prices.</p>
+                </div>
+                <div class="rounded-2xl bg-[#F8F5E9] p-3 border border-[#073B19]/10">
+                  <p class="font-bold text-[#073B19]">Direct WhatsApp Support</p>
+                  <p class="mt-0.5 text-[#202020]/70">Instant availability checks &amp; smooth order updates.</p>
+                </div>
+              </div>
+            `
+          },
+          terms: {
+            badge: 'Store Policy',
+            title: 'Terms & Conditions',
+            body: `
+              <ul class="space-y-2.5 list-disc pl-5">
+                <li><strong>Order Confirmation:</strong> All orders placed through GOODLANE are confirmed directly via WhatsApp after verifying product availability and delivery address.</li>
+                <li><strong>Pricing &amp; Stock:</strong> Product prices are listed in Indian Rupees (₹) and are subject to availability. Final payable totals are confirmed on WhatsApp before dispatch.</li>
+                <li><strong>Product Visuals:</strong> Slight variations in colour or lighting may occur between product photographs and the physical item.</li>
+                <li><strong>Cancellations:</strong> Orders can be cancelled before dispatch by messaging us directly on WhatsApp.</li>
+              </ul>
+            `
+          },
+          shipping: {
+            badge: 'Delivery & Care',
+            title: 'Shipping & Returns',
+            body: `
+              <ul class="space-y-2.5 list-disc pl-5">
+                <li><strong>Dispatch &amp; Delivery:</strong> Confirmed orders are typically processed within 1–2 business days and delivered across India in 4–7 business days depending on your PIN code.</li>
+                <li><strong>Damaged or Wrong Item:</strong> If you receive a damaged, defective, or incorrect product, please share an <strong>unboxing video</strong> on WhatsApp within 48 hours of delivery for a quick replacement or refund.</li>
+                <li><strong>Tracking Updates:</strong> Tracking details are shared directly on your WhatsApp chat once your parcel is shipped.</li>
+              </ul>
+            `
+          },
+          contact: {
+            badge: 'Get in Touch',
+            title: 'Contact Us',
+            body: `
+              <p>Have a question about a product, bulk order, or delivery status? Reach out to the <strong>GOODLANE</strong> team directly on WhatsApp and we will be happy to help.</p>
+              <div class="mt-4 rounded-2xl bg-[#F8F5E9] p-4 border border-[#073B19]/10 space-y-2 text-xs">
+                <p><strong class="text-[#073B19]">WhatsApp / Phone:</strong> +91 80750 98945</p>
+                <p><strong class="text-[#073B19]">Support Hours:</strong> Monday – Saturday, 9:30 AM – 8:00 PM IST</p>
+              </div>
+              <a
+                href="https://wa.me/${STORE_WHATSAPP_NUMBER}?text=${encodeURIComponent('Hello GOODLANE, I have a question about your products.')}"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-xs font-bold text-white hover:brightness-95 shadow-md transition-all"
+              >
+                <i data-lucide="message-circle" class="h-4 w-4"></i>
+                <span>Chat with Us on WhatsApp</span>
+              </a>
+            `
+          }
+        };
+
+        const current = infoContent[state.infoModal] || infoContent.about;
+        root.innerHTML = `
+          <div
+            onclick="if(event.target === this) GL.closeInfoModal()"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+          >
+            <div class="anim-view relative w-full max-w-lg rounded-3xl bg-white p-6 sm:p-7 shadow-2xl border border-[#073B19]/15 max-h-[88vh] overflow-y-auto">
+              <button
+                onclick="GL.closeInfoModal()"
+                aria-label="Close modal"
+                class="absolute top-4 right-4 h-9 w-9 rounded-full bg-[#F8F5E9] hover:bg-[#DCE8D9] text-[#073B19] flex items-center justify-center transition-colors"
+              >
+                <i data-lucide="x" class="h-4 w-4"></i>
+              </button>
+
+              <span class="inline-block rounded-full bg-[#DCE8D9] px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-[#073B19]">
+                ${current.badge}
+              </span>
+              <h3 class="mt-2 font-serif-display text-2xl sm:text-3xl font-semibold text-[#073B19]">
+                ${current.title}
+              </h3>
+
+              <!-- Quick Tab Switcher -->
+              <div class="mt-4 flex flex-wrap gap-1.5 pb-4 border-b border-[#073B19]/10">
+                ${[
+                  { id: 'about', label: 'About Us' },
+                  { id: 'terms', label: 'Terms & Conditions' },
+                  { id: 'shipping', label: 'Shipping & Returns' },
+                  { id: 'contact', label: 'Contact Us' }
+                ].map(t => `
+                  <button
+                    onclick="GL.openInfoModal('${t.id}')"
+                    class="rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                      state.infoModal === t.id
+                        ? 'bg-[#073B19] text-[#F8F5E9]'
+                        : 'bg-[#F8F5E9] text-[#073B19]/80 hover:bg-[#DCE8D9]'
+                    }"
+                  >
+                    ${t.label}
+                  </button>
+                `).join('')}
+              </div>
+
+              <div class="mt-4 text-sm text-[#202020]/85 leading-relaxed">
+                ${current.body}
+              </div>
+
+              <div class="mt-6 text-right">
+                <button
+                  onclick="GL.closeInfoModal()"
+                  class="rounded-xl bg-[#073B19] px-6 py-2.5 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223] transition-colors"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+        if (window.lucide) lucide.createIcons();
+        return;
+      }
+
       root.innerHTML = '';
     }
 
@@ -1540,6 +1697,7 @@
         if (state.detailsProductId) GL.closeDetails();
         if (state.buyProductId) GL.closeBuyModal();
         if (state.basketOpen) GL.closeBasket();
+        if (state.infoModal) GL.closeInfoModal();
       }
     });
 
