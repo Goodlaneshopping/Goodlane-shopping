@@ -1073,11 +1073,11 @@
                 <h2 class="font-serif-display text-2xl font-semibold text-[#073B19]">
                   ${state.searchQuery ? 'No Matching Products' : state.isSyncingGitHub ? 'Loading Products...' : 'Coming Soon'}
                 </h2>
-                <p class="mt-2 text-sm text-[#202020]/65 max-w-md mx-auto">
-                  ${state.searchQuery
-                    ? `No products matched "${escapeHTML(state.searchQuery)}" in ${escapeHTML(state.activeCategory)}.`
-                    : `Upload images into the "${escapeHTML(state.activeCategory)}" folder in your GitHub repository and they will appear here automatically.`}
-                </p>
+                ${state.searchQuery ? `
+                  <p class="mt-2 text-sm text-[#202020]/65 max-w-md mx-auto">
+                    No products matched "${escapeHTML(state.searchQuery)}" in ${escapeHTML(state.activeCategory)}.
+                  </p>
+                ` : ''}
                 <button
                   onclick="${state.searchQuery ? "GL.setSearch('')" : 'GL.backToCategories()'}"
                   class="mt-6 inline-flex items-center gap-2 rounded-full bg-[#073B19] px-6 py-2.5 text-xs font-bold text-[#F8F5E9] hover:bg-[#0a5223] transition-colors"
